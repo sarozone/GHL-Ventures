@@ -11,6 +11,18 @@ import { supabase, isSupabaseConfigured } from '@/lib/supabase/client'
 import { AUTH_ERRORS, mapSupabaseError } from '@/lib/auth/errorMessages'
 import { submitContactForm } from '@/lib/supabase/reportsDataService'
 
+// Investors type their name every which way - ALL CAPS, all lower, mIxEd - and
+// whatever they type is what every page, letter and export then shows. Store it
+// with each word capitalised instead. Hyphens, apostrophes and dots count as
+// word breaks, so d'souza and rama-krishna come out right too.
+const toTitleCase = (value: string): string =>
+  String(value || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .replace(/(^|[\s\-'.])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase())
+
+
 // Netlify function base URL.
 // The custom domain ghlindiaventures.com is served by a separate nginx host
 // that doesn't expose /.netlify/functions/* — calls there return a 308 to a
@@ -338,7 +350,7 @@ function RegisterPageInner() {
         options: {
           emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/auth/callback?flow=signup` : undefined,
           data: {
-            full_name: form.name,
+            full_name: toTitleCase(form.name),
             phone: mobileDigits,
             referral_source: form.referral,
           },
@@ -367,13 +379,13 @@ function RegisterPageInner() {
         try {
           await supabase.from('profiles').upsert({
             id: data.user.id,
-            full_name: form.name,
+            full_name: toTitleCase(form.name),
             phone: mobileDigits,
             role: 'client',
           } as any, { onConflict: 'id' })
           await supabase.from('clients').upsert({
             user_id: data.user.id,
-            full_name: form.name,
+            full_name: toTitleCase(form.name),
             email: cleanEmail,
             phone: mobileDigits,
             acquisition_source: 'website',
@@ -386,7 +398,7 @@ function RegisterPageInner() {
       try {
         await submitContactForm({
           formType: 'invest',
-          fullName: form.name,
+          fullName: toTitleCase(form.name),
           email: form.email,
           phone: mobileDigits,
           city: '',
@@ -428,7 +440,7 @@ function RegisterPageInner() {
             body: JSON.stringify({
               action: 'record_signup_referral',
               referralCode: cleanRef,
-              name: form.name.trim(),
+              name: toTitleCase(form.name),
               email: cleanEmail,
               phone: mobileDigits,
               accountType: accountType || 'investor',
@@ -441,7 +453,7 @@ function RegisterPageInner() {
           await (supabase as any).from('referrals').insert({
             referrer_name: cleanRef,
             referrer_email: `${cleanRef.toLowerCase()}@ghlindiaventures.com`,
-            referee_name: form.name.trim(),
+            referee_name: toTitleCase(form.name),
             referee_email: cleanEmail,
             referee_phone: mobileDigits,
             relationship: accountType === 'channel_partner' ? 'channel_partner' : 'general_investor',
@@ -464,7 +476,7 @@ function RegisterPageInner() {
               referrer_name: cleanRef,
               referrer_email: `${cleanRef.toLowerCase()}@ghlindiaventures.com`,
               refereeName: form.name.trim(),
-              referee_name: form.name.trim(),
+              referee_name: toTitleCase(form.name),
               refereeEmail: cleanEmail,
               referee_email: cleanEmail,
               refereePhone: mobileDigits,

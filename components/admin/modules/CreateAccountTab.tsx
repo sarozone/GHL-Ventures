@@ -123,6 +123,17 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
   const [nomineeProofUrl, setNomineeProofUrl] = useState('')
   const [editingNomineeId, setEditingNomineeId] = useState<string | null>(null)
 
+  // Investors type their name every which way - ALL CAPS, all lower, mIxEd - and
+  // whatever they type is what every page, letter and export then shows. Store it
+  // with each word capitalised instead. Hyphens, apostrophes and dots count as
+  // word breaks, so d'souza and rama-krishna come out right too.
+  const toTitleCase = (value: string): string =>
+    String(value || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
+      .replace(/(^|[\s\-'.])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase())
+
   const errorRing = (name: string) => errors[name] ? ' !border-red-500 focus:!border-red-500 ring-1 ring-red-500/30' : ''
   const renderError = (name: string) => errors[name] ? (
     <p className="mt-1.5 text-xs text-red-400 flex items-center gap-1">
@@ -188,7 +199,7 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
         body: JSON.stringify({
           email: reg.email.trim(),
           password: reg.password,
-          fullName: reg.name.trim(),
+          fullName: toTitleCase(reg.name),
           phone: phoneDigits,
           referral: reg.referral.trim() || null,
         }),
@@ -207,7 +218,7 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
       setUserId(data.userId)
       setClientId(data.clientId)
       // Pre-fill Basic Details from registration payload.
-      setBasic(b => ({ ...b, investor_name: reg.name.trim(), email: reg.email.trim(), phone: phoneDigits }))
+      setBasic(b => ({ ...b, investor_name: toTitleCase(reg.name), email: reg.email.trim(), phone: phoneDigits }))
       showToast('Investor account created — continue with KYC', 'success')
       setActiveStage('basic')
     } catch (err: any) {

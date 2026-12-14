@@ -977,6 +977,11 @@ export default function PayoutModule({ subTab, navigate, showToast }: PayoutModu
           searchKeys={['ghl_id', 'client_name', 'email', 'phone', 'fund_type']}
           onRowClick={openDetailModal}
           title={`${getMonthLabel(selectedMonth)} Payouts`}
+          // AdminDataTable ships its own Export button (exportable defaults to
+          // true), which put two side by side on this table. The built-in one
+          // dumps the visible columns; the custom button below writes the full
+          // payout sheet with bank details, so that is the one kept.
+          exportable={false}
           actions={
             <button
               onClick={() => handleExport('csv')}

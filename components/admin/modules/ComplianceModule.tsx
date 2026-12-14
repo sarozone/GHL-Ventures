@@ -198,47 +198,62 @@ function KYCQueueTab({ kycQueue, showToast, onRefresh, initialStatusFilter }: { 
     return Object.values(map).sort((a, b) => b.latest - a.latest)
   }, [kycQueue])
 
+  // 2026-12-01: one verdict per client, so Approved / Pending / Rejected
+  // cannot overlap. A rejected step outranks everything; otherwise every step
+  // has to be approved or skipped before a client counts as approved; anything
+  // else is still pending. The parent client.kyc_status only breaks the tie
+  // when no steps were captured at all. The old rule asked the parent status
+  // and the sub-rows separately, which put the same client in two tabs.
+  const verdictFor = (g: any): 'approved' | 'rejected' | 'pending' => {
+    const items = (g?.items || []) as any[]
+    const steps = items.map(i => String(i?.status || '').toLowerCase())
+    if (steps.some(s => s === 'rejected')) return 'rejected'
+    if (steps.length > 0 && steps.every(s => s === 'approved' || s === 'skipped')) return 'approved'
+    if (steps.length === 0) {
+      const cks = String((items[0] as any)?.clientKycStatus || '').toLowerCase()
+      if (cks === 'approved' || cks === 'verified') return 'approved'
+      if (cks === 'rejected') return 'rejected'
+    }
+    return 'pending'
+  }
+
+  // A tab shows only the steps it is about, so the Rejected tab stops printing
+  // three 'submitted' cards beside the one step that was actually rejected.
+  // The All tab still shows the whole picture.
+  const stepsForTab = (g: any): any[] => {
+    const items = (g?.items || []) as any[]
+    if (statusFilter === 'all') return items
+    const st = (i: any) => String(i?.status || '').toLowerCase()
+    if (statusFilter === 'approved') return items.filter(i => st(i) === 'approved' || st(i) === 'skipped')
+    if (statusFilter === 'rejected') return items.filter(i => st(i) === 'rejected')
+    if (statusFilter === 'submitted') return items.filter(i => st(i) === 'submitted')
+    return items.filter(i => !['approved', 'skipped', 'rejected'].includes(st(i)))
+  }
+
+  const stepSummary = (g: any): string => {
+    const total = ((g?.items || []) as any[]).length
+    const label = total === 1 ? 'KYC step' : 'KYC steps'
+    switch (verdictFor(g)) {
+      case 'approved': return `${total} ${label} \u00b7 all approved`
+      case 'rejected': return `${total} ${label} \u00b7 rejected`
+      default: return `${total} ${label} \u00b7 awaiting review`
+    }
+  }
+
   const filtered = useMemo(() => {
     if (statusFilter === 'all') return clientGroups
-    // ADMIN COMMAND CENTER 2026-05-16 (strict): a client only belongs in the
-    // Approved tab when the parent client.kyc_status is verified/approved AND
-    // every captured sub-row is approved-or-skipped. The previous "trust the
-    // parent status" rule leaked clients whose Nominee Details (or other
-    // step) was still 'submitted' into Approved — surfacing a yellow
-    // 'submitted' chip under an otherwise-approved card. Mixed-state
-    // clients now appear under Pending until every sub-row is decided.
-    const isApprovedClient = (cks: string): boolean => cks === 'approved' || cks === 'verified'
-    const isSubRowDecided = (s: string): boolean =>
-      s === 'approved' || s === 'skipped' || s === 'rejected'
-    const everySubRowApproved = (items: any[]): boolean =>
-      items.length > 0 && items.every(i => i.status === 'approved' || i.status === 'skipped')
-    const hasUndecidedSubRow = (items: any[]): boolean =>
-      items.some(i => !isSubRowDecided(i.status))
     return clientGroups.filter(g => {
-      const cks = (g.items[0] as any)?.clientKycStatus || ''
-      if (statusFilter === 'approved') {
-        // Strict: parent approved AND every sub-row decided as approved/skipped.
-        if (cks) return isApprovedClient(cks) && everySubRowApproved(g.items)
-        return everySubRowApproved(g.items)
-      }
-      if (statusFilter === 'rejected') {
-        if (cks) return cks === 'rejected'
-        return g.items.some(i => i.status === 'rejected')
-      }
-      if (statusFilter === 'pending') {
-        // Anything not yet fully decided: parent pending, OR parent approved
-        // but a sub-row is still awaiting a decision.
-        if (cks === 'rejected') return false
-        if (isApprovedClient(cks)) return hasUndecidedSubRow(g.items)
-        if (cks) return cks === 'pending' || cks === 'submitted' || cks === 'under-review' || hasUndecidedSubRow(g.items)
-        return hasUndecidedSubRow(g.items)
-      }
+      const verdict = verdictFor(g)
+      if (statusFilter === 'approved') return verdict === 'approved'
+      if (statusFilter === 'rejected') return verdict === 'rejected'
+      if (statusFilter === 'pending') return verdict === 'pending'
       if (statusFilter === 'submitted') {
-        if (cks) return cks === 'submitted' || cks === 'pending'
-        return g.items.some(i => i.status === 'submitted')
+        return verdict === 'pending'
+          && (g.items as any[]).some(i => String(i?.status || '').toLowerCase() === 'submitted')
       }
-      return cks === statusFilter
+      return verdict === statusFilter
     })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, clientGroups])
 
   const searched = useMemo(() => {
@@ -409,7 +424,7 @@ function KYCQueueTab({ kycQueue, showToast, onRefresh, initialStatusFilter }: { 
                         {group.clientEmail}
                       </p>
                     )}
-                    <p className="text-[11px] text-gray-500">{group.items.length} KYC step(s) submitted</p>
+                    <p className="text-[11px] text-gray-500">{stepSummary(group)}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -441,7 +456,7 @@ function KYCQueueTab({ kycQueue, showToast, onRefresh, initialStatusFilter }: { 
 
               {/* KYC Steps Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {group.items.map((item: any) => (
+                {stepsForTab(group).map((item: any) => (
                   <div
                     key={item.id}
                     className="px-3 py-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]"

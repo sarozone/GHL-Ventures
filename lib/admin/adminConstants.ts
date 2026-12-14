@@ -41,7 +41,13 @@ export interface SidebarItem {
 // the existing tables — every list view in the admin already exposes
 // the kebab menu with these three actions.
 // ────────────────────────────────────────────────────────────────────
-export const ADMIN_SIDEBAR_ITEMS: SidebarItem[] = [
+// 2026-12-01: Documents, Employee and Notification are hidden from the admin
+// sidebar on request. The entries stay in the list rather than being deleted,
+// so bringing one back is a single edit here. Their routes still resolve - this
+// only controls what the menu offers.
+const HIDDEN_SIDEBAR_IDS = new Set(['documents', 'employee', 'notification'])
+
+const ALL_ADMIN_SIDEBAR_ITEMS: SidebarItem[] = [
   // 1. Dashboard
   {
     id: 'overview',
@@ -129,7 +135,7 @@ export const ADMIN_SIDEBAR_ITEMS: SidebarItem[] = [
     iconName: 'Users',
     permission: 'view:sales',
     subItems: [
-      { id: 'sales/referrals', label: 'Referral Income History' },
+      { id: 'sales/referrals', label: 'Investors Referral Income History' },
       { id: 'sales/cp-referrals', label: 'Channel Partner Referral' },
       { id: 'sales/mcp-referrals', label: 'Master Channel Partner Referral' },
     ],
@@ -259,6 +265,9 @@ export const ADMIN_SIDEBAR_ITEMS: SidebarItem[] = [
 // depending on the sub-tab, `compliance` as "KYC", and so on. The
 // underlying module IDs remain untouched so routing, RBAC, and
 // existing ALL_ADMIN_TAB_PARAMS entries keep working.
+export const ADMIN_SIDEBAR_ITEMS: SidebarItem[] =
+  ALL_ADMIN_SIDEBAR_ITEMS.filter(item => !HIDDEN_SIDEBAR_IDS.has(item.id))
+
 export const MODULE_LABELS: Record<AdminModule, string> = {
   overview: 'Dashboard',
   clients: 'Users',

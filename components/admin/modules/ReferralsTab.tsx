@@ -20,6 +20,17 @@ import { supabase } from '@/lib/supabase/client'
 
 type ShowToast = (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void
 
+// A referral is partner-sourced when the referrer is a channel partner or a
+// master channel partner - flagged either by the source marker or by their GHL
+// code (CPGHL / CPLGHL / MCPGHL). Those rows belong on the Channel Partner and
+// Master Channel Partner tabs, not in the investor history.
+const isPartnerSourced = (r: any) => {
+  const src = String(r.source || r.referral_source || '').toLowerCase()
+  const code = String(r.referrer_code || '').toLowerCase().trim()
+  return src.includes('channel') || src.includes('partner')
+    || code.startsWith('cp') || code.startsWith('mcp')
+}
+
 export default function ReferralsTab({ showToast, channelPartnerOnly }: { showToast: ShowToast; channelPartnerOnly?: boolean }) {
   const [items, setItems] = useState<ReferralWithInvestment[]>([])
   const [loading, setLoading] = useState(true)
@@ -97,14 +108,24 @@ export default function ReferralsTab({ showToast, channelPartnerOnly }: { showTo
 
   // Pending 30-04-2026 #9: KPI strip now also rolls up converted-investment
   // amounts and total commission earned.
+  // Nothing was filtered here before, so this tab listed and counted CP and MCP
+  // referrals alongside the investor ones. The KPI strip read from the full set
+  // as well, which is why the numbers never matched the rows underneath.
+  const visible = useMemo(
+    () => (channelPartnerOnly
+      ? items.filter(isPartnerSourced)
+      : items.filter(r => !isPartnerSourced(r))),
+    [items, channelPartnerOnly],
+  )
+
   const kpis = useMemo(() => {
-    const total = items.length
-    const pending = items.filter(r => r.status === 'new').length
-    const converted = items.filter(r => r.status === 'converted' || r._investment).length
-    const totalInvested = items.reduce((s, r) => s + (Number(r.investment_amount) || 0), 0)
-    const totalCommission = items.reduce((s, r) => s + (Number(r.commission_amount) || 0), 0)
+    const total = visible.length
+    const pending = visible.filter(r => r.status === 'new').length
+    const converted = visible.filter(r => r.status === 'converted' || r._investment).length
+    const totalInvested = visible.reduce((s, r) => s + (Number(r.investment_amount) || 0), 0)
+    const totalCommission = visible.reduce((s, r) => s + (Number(r.commission_amount) || 0), 0)
     return { total, pending, converted, totalInvested, totalCommission }
-  }, [items])
+  }, [visible])
 
   const variant = (s: ReferralWithInvestment['status']): 'success' | 'warning' | 'error' | 'info' | 'neutral' => {
     switch (s) {
@@ -230,18 +251,7 @@ export default function ReferralsTab({ showToast, channelPartnerOnly }: { showTo
       {loading ? (
         <div className="py-12 text-center text-sm text-gray-500">Loading referrals...</div>
       ) : (() => {
-        // 2026-05-12: when the sidebar lands us on the CP Referral
-        // Income History entry we narrow the list to channel-partner
-        // sourced rows so the Investor and CP cohorts stay visually
-        // separate. CP rows are flagged either by an explicit source
-        // marker or by a `cp_*` referrer code.
-        const scoped = channelPartnerOnly
-          ? items.filter((r: any) => {
-              const src = String(r.source || r.referral_source || '').toLowerCase()
-              const code = String(r.referrer_code || '').toLowerCase()
-              return src.includes('channel') || src.includes('cp') || code.startsWith('cp')
-            })
-          : items
+        const scoped = visible
         if (scoped.length === 0) {
           return <AdminEmptyState title={channelPartnerOnly ? 'No CP referrals yet' : 'No referrals yet'} description={channelPartnerOnly ? 'Referrals attributed to channel partners will appear here once recorded.' : 'Submissions from /contact/refer or admin-linked referrals will appear here.'} />
         }
