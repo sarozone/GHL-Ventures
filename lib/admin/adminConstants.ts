@@ -138,6 +138,7 @@ const ALL_ADMIN_SIDEBAR_ITEMS: SidebarItem[] = [
       { id: 'sales/referrals', label: 'Investors Referral Income History' },
       { id: 'sales/cp-referrals', label: 'Channel Partner Referral' },
       { id: 'sales/mcp-referrals', label: 'Master Channel Partner Referral' },
+      { id: 'sales/investor-referral-income', label: 'Investor Referral Income' },
     ],
   },
   // 8. Contact
@@ -256,6 +257,7 @@ const ALL_ADMIN_SIDEBAR_ITEMS: SidebarItem[] = [
       { id: 'settings/permissions', label: 'Permission' },
       { id: 'settings/roles', label: 'Role' },
       { id: 'settings/referral-settings', label: 'Referral Settings' },
+      { id: 'settings/trailing-income', label: 'Trailing Income' },
     ],
   },
 ]
@@ -322,6 +324,7 @@ export const ALL_ADMIN_TAB_PARAMS = [
   { tab: ['sales', 'investments-rejected'] },
   { tab: ['sales', 'maturity-history'] },
   { tab: ['sales', 'cp-referrals'] },
+  { tab: ['sales', 'investor-referral-income'] },
   { tab: ['sales', 'lead-search'] },
   { tab: ['realty-brokers'] },
   { tab: ['realty-brokers', 'inquiries'] },
@@ -443,5 +446,6 @@ export const ALL_ADMIN_TAB_PARAMS = [
   // 2026-05-12: Super-Admin menu spec routes
   { tab: ['settings', 'roles'] },
   { tab: ['settings', 'referral-settings'] },
+  { tab: ['settings', 'trailing-income'] },
   { tab: ['user-passwords'] },
 ]

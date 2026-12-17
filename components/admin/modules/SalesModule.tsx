@@ -54,6 +54,7 @@ const SALES_TABS = [
   { id: 'referrals', label: 'Referrals', icon: Users },
   { id: 'cp-referrals', label: 'Channel Partner', icon: Users },
   { id: 'mcp-referrals', label: 'Master Channel Partner', icon: Users },
+  { id: 'investor-referral-income', label: 'Investor Referral Income', icon: Users },
   { id: 'startup-applications', label: 'Startup Apps', icon: Target },
   { id: 'nri-consultations', label: 'NRI Consult', icon: Zap },
   { id: 'commissions', label: 'Commissions', icon: IndianRupee },
@@ -374,6 +375,7 @@ export default function SalesModule({ subTab, navigate, showToast }: SalesModule
             existing referrals list to channel-partner sourced rows. */}
         {activeTab === 'cp-referrals' && <PartnerCommissionTab tier="cp" showToast={showToast} />}
         {activeTab === 'mcp-referrals' && <PartnerCommissionTab tier="mcp" showToast={showToast} />}
+        {activeTab === 'investor-referral-income' && <PartnerCommissionTab tier="gi" showToast={showToast} />}
         {activeTab === 'startup-applications' && <StartupApplicationsTab showToast={showToast} />}
         {activeTab === 'nri-consultations' && <NRIConsultationsTab showToast={showToast} />}
         {activeTab === 'commissions' && <CommissionsTab showToast={showToast} />}
@@ -2017,6 +2019,26 @@ function InvestmentsTab({ showToast, statusFilter }: { showToast: (m: string, t?
   const pendingCount = useMemo(() => applications.filter(a => a.status === 'pending' || a.status === 'under_review').length, [applications])
   const approvedCount = useMemo(() => applications.filter(a => ['approved', 'completed', 'credited'].includes(a.status)).length, [applications])
 
+  // Weekly report 17-12-2026: maturity payout status per investment. The
+  // column lives on investment_applications and defaults to unpaid.
+  const toggleMaturity = async (row: any) => {
+    const next = row.maturity_status === 'paid' ? 'unpaid' : 'paid'
+    if (typeof window !== 'undefined'
+      && !window.confirm('Mark this maturity as ' + next + '?')) return
+    try {
+      const { supabase } = await import('@/lib/supabase/client')
+      const { error } = await (supabase as any)
+        .from('investment_applications')
+        .update({ maturity_status: next })
+        .eq('id', row.id)
+      if (error) { showToast(error.message || 'Could not update the maturity status', 'error'); return }
+      showToast('Maturity marked ' + next, 'success')
+      loadData()
+    } catch (e: any) {
+      showToast(e?.message || 'Could not update the maturity status', 'error')
+    }
+  }
+
   const columns: Column<any>[] = [
     { key: 'client', label: 'Client', render: (row) => <span className="text-white font-medium">{row._client?.full_name || row._client?.email || '—'}</span> },
     // Bug #13: Show GHL ID, Email and Phone in the investment list.
@@ -2040,6 +2062,19 @@ function InvestmentsTab({ showToast, statusFilter }: { showToast: (m: string, t?
         ? <span className="text-gray-300 text-xs">{formatDate(credited)}</span>
         : <span className="text-gray-500 text-xs">{formatDate(row.investment_date || row.created_at)}<span className="text-[10px] text-gray-600 ml-1">(applied)</span></span>
     }},
+    { key: 'maturity_status', label: 'Maturity', sortable: true, width: '110px', render: (row) => (
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); toggleMaturity(row) }}
+        title="Click to change the maturity payout status"
+      >
+        <AdminBadge
+          label={row.maturity_status === 'paid' ? 'Paid' : 'Unpaid'}
+          variant={row.maturity_status === 'paid' ? 'success' : 'info'}
+          size="sm"
+        />
+      </button>
+    )},
     { key: 'actions', label: '', width: '230px', render: (row) => {
       const isApproved = ['approved', 'credited', 'completed'].includes(row.status)
       return (

@@ -115,7 +115,7 @@ export default function PartnerCommissionTab({
   tier,
   showToast,
 }: {
-  tier: 'cp' | 'mcp'
+  tier: 'cp' | 'mcp' | 'gi'
   showToast: ShowToast
 }) {
   const [rows, setRows] = useState<PartnerRow[]>([])
@@ -220,7 +220,14 @@ export default function PartnerCommissionTab({
 
       const partners = clients.filter(c => {
         const code = codeOf(c)
-        return tier === 'mcp' ? isMcpCode(code) : isCpCode(code)
+        if (tier === 'mcp') return isMcpCode(code)
+        if (tier === 'gi') {
+          // A plain investor earns a row only once somebody sits under their
+          // code; without that every client on the book would be listed.
+          return !!code && !isMcpCode(code) && !isCpCode(code)
+            && (byParent.get(code) || []).length > 0
+        }
+        return isCpCode(code)
       })
 
       const out: PartnerRow[] = partners.map(p => {
@@ -251,7 +258,7 @@ export default function PartnerCommissionTab({
           paidStatusUpdatedOn: pay.paid_status_updated_on || '',
         }
 
-        if (tier === 'cp') {
+        if (tier === 'cp' || tier === 'gi') {
           const invs = investorsUnder(code)
           const children: { name: string; code: string; amount: number }[] = []
           const investors: InvestorLine[] = []
@@ -265,7 +272,7 @@ export default function PartnerCommissionTab({
             children.push({ name: c.full_name || EM, code: c.ghl_id || EM, amount: amt })
             investors.push(...linesFor(c, 'Direct'))
           }
-          const rate = effectiveRate(SLABS, 'channel_partner', totalSales, p.commission_override_pct)
+          const rate = effectiveRate(SLABS, tier === 'gi' ? 'general_investor' : 'channel_partner', totalSales, p.commission_override_pct)
           const commission = totalSales * rate / 100
           const tds = commission * RATES.tds / 100
           return {
@@ -389,15 +396,77 @@ export default function PartnerCommissionTab({
     const a = document.createElement('a')
     a.href = url
     const stamp = (monthKey === 'all' ? 'all' : monthKey)
-    a.download = (isMcp ? 'Referral_Income_MCP_Report_' : 'Referral_Income_Report_CP_') + stamp + '.csv'
+    a.download = (isMcp ? 'Referral_Income_MCP_Report_'
+      : tier === 'gi' ? 'Referral_Income_Report_' : 'Referral_Income_Report_CP_') + stamp + '.csv'
     a.click()
     URL.revokeObjectURL(url)
     showToast('Exported ' + rows.length + ' rows', 'success')
   }
 
+  // Weekly report 17-12-2026: record the referral payout for the month on
+  // screen. The row snapshots the numbers as they stand, so a later slab
+  // change never rewrites a payout that was already made.
+  const togglePaid = async (row: PartnerRow) => {
+    if (monthKey === 'all') {
+      showToast('Pick a month before recording a payout', 'warning')
+      return
+    }
+    const sb: any = supabase
+    try {
+      if (row.paidStatus === 'Paid') {
+        if (typeof window !== 'undefined'
+          && !window.confirm('Put ' + row.name + ' back to Unpaid for ' + monthKey + '?')) return
+        const { error } = await sb
+          .from('referral_income_payouts')
+          .update({
+            paid_status: 'unpaid',
+            bank_transfer_date: null,
+            paid_status_updated_on: new Date().toISOString(),
+          })
+          .eq('client_id', row.id)
+          .eq('period', monthKey)
+        if (error) { showToast(error.message || 'Could not update the payout', 'error'); return }
+        showToast('Marked unpaid', 'success')
+      } else {
+        const today = new Date().toISOString().slice(0, 10)
+        const entered = typeof window === 'undefined'
+          ? today
+          : window.prompt('Bank transfer date (YYYY-MM-DD) for ' + row.name, today)
+        if (!entered) return
+        const date = entered.trim()
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          showToast('Date has to look like ' + today, 'warning')
+          return
+        }
+        const { error } = await sb
+          .from('referral_income_payouts')
+          .upsert({
+            client_id: row.id,
+            period: monthKey,
+            role: tier === 'mcp' ? 'master_channel_partner'
+              : tier === 'gi' ? 'general_investor' : 'channel_partner',
+            total_investors: tier === 'mcp' ? row.cpCount : row.investorCount,
+            total_investment: Math.round(row.totalSales),
+            gross_pct: row.rate,
+            gross_income: Math.round(row.commission),
+            tds: Math.round(row.tds),
+            net_income: Math.round(row.net),
+            paid_status: 'paid',
+            bank_transfer_date: date,
+            paid_status_updated_on: new Date().toISOString(),
+          }, { onConflict: 'client_id,period' })
+        if (error) { showToast(error.message || 'Could not record the payout', 'error'); return }
+        showToast('Marked paid on ' + date, 'success')
+      }
+      load()
+    } catch (e: any) {
+      showToast(e?.message || 'Could not update the payout', 'error')
+    }
+  }
+
   const columns: Column<PartnerRow>[] = [
     {
-      key: 'name', label: tier === 'cp' ? 'Channel Partner' : 'Master Partner', sortable: true,
+      key: 'name', label: tier === 'gi' ? 'Investor' : tier === 'cp' ? 'Channel Partner' : 'Master Partner', sortable: true,
       render: (row) => (
         <div>
           <p className="text-sm font-medium text-white">{row.name}</p>
@@ -455,6 +524,26 @@ export default function PartnerCommissionTab({
           <p className="text-sm text-emerald-400 font-semibold">{fmtINR(row.net)}</p>
           <p className="text-[10px] text-gray-500">TDS {fmtINR(row.tds)}</p>
         </div>
+      ),
+    },
+    {
+      key: 'paidStatus', label: 'Paid Status', sortable: true, width: '150px',
+      render: (row) => (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); togglePaid(row) }}
+          className="text-left"
+          title={monthKey === 'all' ? 'Pick a month to record a payout' : 'Click to change'}
+        >
+          <AdminBadge
+            label={row.paidStatus}
+            variant={row.paidStatus === 'Paid' ? 'success' : 'info'}
+            size="sm"
+          />
+          {row.bankTransferDate ? (
+            <p className="text-[10px] text-gray-500 mt-0.5">{String(row.bankTransferDate).slice(0, 10)}</p>
+          ) : null}
+        </button>
       ),
     },
     {
@@ -520,7 +609,7 @@ export default function PartnerCommissionTab({
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <AdminGlass padding="p-4">
           <p className="text-[11px] text-gray-500 uppercase tracking-wider font-medium">
-            {tier === 'cp' ? 'Channel Partners' : 'Master Partners'}
+            {tier === 'gi' ? 'Investors' : tier === 'cp' ? 'Channel Partners' : 'Master Partners'}
           </p>
           <p className="text-xl font-bold text-white mt-1">{totals.partners}</p>
         </AdminGlass>
@@ -606,8 +695,10 @@ export default function PartnerCommissionTab({
       ) : rows.length === 0 ? (
         <AdminGlass>
           <AdminEmptyState
-            title={tier === 'cp' ? 'No channel partners yet' : 'No master partners yet'}
-            description={'A client becomes one once their GHL ID is set to ' + (tier === 'cp' ? 'CPLGHL' : 'MCPGHL') + '\u2026 on their profile.'}
+            title={tier === 'gi' ? 'No investor referrals yet' : tier === 'cp' ? 'No channel partners yet' : 'No master partners yet'}
+            description={tier === 'gi'
+              ? 'An investor shows up here once another client is referred under their GHL ID.'
+              : 'A client becomes one once their GHL ID is set to ' + (tier === 'cp' ? 'CPLGHL' : 'MCPGHL') + '\u2026 on their profile.'}
           />
         </AdminGlass>
       ) : (
@@ -615,8 +706,8 @@ export default function PartnerCommissionTab({
           columns={columns}
           data={rows}
           searchKeys={['name', 'code', 'email', 'phone', 'ghlId']}
-          searchPlaceholder="Search by partner name, code, email\u2026"
-          title={(tier === 'cp' ? 'Channel Partners' : 'Master Channel Partners') + ' \u00B7 ' + periodLabel}
+          searchPlaceholder="Search by name, code, email…"
+          title={(tier === 'gi' ? 'Investor Referrals' : tier === 'cp' ? 'Channel Partners' : 'Master Channel Partners') + ' \u00B7 ' + periodLabel}
           searchable
           emptyMessage="No matching partners"
         />
