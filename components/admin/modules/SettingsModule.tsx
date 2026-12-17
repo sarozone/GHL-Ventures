@@ -22,6 +22,7 @@ import { formatDate, useAdminAuth } from '@/lib/admin/adminHooks'
 import type { AdminRole } from '@/lib/admin/adminTypes'
 import { saveBlobAs } from '@/lib/supabase/storageService'
 import AdminModal, { ModalButton } from '../shared/AdminModal'
+import ReferralSettingsTab from './ReferralSettingsTab'
 
 // ── Sub-tabs ─────────────────────────────────────────────────────
 // 2026-05-12: Super-Admin menu spec adds Settings → Role (role
@@ -31,6 +32,7 @@ const SETTINGS_TABS = [
   { id: 'general', label: 'General', icon: Settings },
   { id: 'permissions', label: 'Permissions', icon: Shield },
   { id: 'roles', label: 'Roles', icon: Shield },
+  { id: 'referral-settings', label: 'Referral Settings', icon: Shield },
   { id: 'security', label: 'Security', icon: Lock },
   { id: 'integrations', label: 'Integrations', icon: Plug },
   { id: 'system', label: 'System', icon: Server },
@@ -98,6 +100,7 @@ export default function SettingsModule({ subTab, navigate, showToast }: Settings
         {activeTab === 'general' && <GeneralTab showToast={showToast} />}
         {activeTab === 'permissions' && <PermissionsTab showToast={showToast} />}
         {activeTab === 'roles' && <RolesTab showToast={showToast} />}
+        {activeTab === 'referral-settings' && <ReferralSettingsTab showToast={showToast} />}
         {activeTab === 'security' && <SecurityTab showToast={showToast} />}
         {activeTab === 'integrations' && <IntegrationsTab showToast={showToast} />}
         {activeTab === 'system' && <SystemTab showToast={showToast} systemHealth={systemHealth} />}

@@ -28,6 +28,20 @@ import {
 } from '@/lib/supabase/dashboardDataService'
 import { uploadFile } from '@/lib/supabase/storageService'
 
+const COUNTRY_CODES = [
+  { code: '+91', iso: 'IN' },
+  { code: '+971', iso: 'AE' },
+  { code: '+966', iso: 'SA' },
+  { code: '+965', iso: 'KW' },
+  { code: '+974', iso: 'QA' },
+  { code: '+968', iso: 'OM' },
+  { code: '+65', iso: 'SG' },
+  { code: '+60', iso: 'MY' },
+  { code: '+1', iso: 'US' },
+  { code: '+44', iso: 'GB' },
+  { code: '+61', iso: 'AU' },
+]
+
 // ── Netlify function host resolution (same pattern as register page) ──
 const NETLIFY_FUNCTIONS_HOST = 'https://ghl-india-ventures-2025.netlify.app'
 function getFunctionBase(): string {
@@ -87,7 +101,7 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
 
   // ── Stage 0: Registration ────────────────────────────────────
   const [reg, setReg] = useState({
-    name: '', email: '', phone: '', password: '', referral: '',
+    name: '', email: '', phone: '', password: '', referral: '', country_code: '+91',
   })
   const [showPassword, setShowPassword] = useState(false)
 
@@ -172,7 +186,9 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
     else if (!/^\S+@\S+\.\S+$/.test(reg.email.trim())) errs.email = 'Invalid email format'
     const phoneDigits = reg.phone.replace(/\D/g, '')
     if (!reg.phone.trim()) errs.phone = 'Phone is required'
-    else if (phoneDigits.length < 10) errs.phone = 'Enter a valid phone number'
+    else if (reg.country_code === '+91'
+      ? phoneDigits.length !== 10
+      : (phoneDigits.length < 6 || phoneDigits.length > 15)) errs.phone = 'Enter a valid phone number'
     if (!reg.password) errs.password = 'Password is required'
     else if (reg.password.length < 8) errs.password = 'Password must be at least 8 characters'
     else if (!/[a-zA-Z]/.test(reg.password)) errs.password = 'Password must include a letter'
@@ -217,6 +233,12 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
       }
       setUserId(data.userId)
       setClientId(data.clientId)
+      // admin-create-client does not carry the dialling code, so it is
+      // written straight onto the client row once the id comes back.
+      try {
+        const { supabase: sbc } = await import('@/lib/supabase/client')
+        await (sbc as any).from('clients').update({ country_code: reg.country_code }).eq('id', data.clientId)
+      } catch { /* non-fatal */ }
       // Pre-fill Basic Details from registration payload.
       setBasic(b => ({ ...b, investor_name: toTitleCase(reg.name), email: reg.email.trim(), phone: phoneDigits }))
       showToast('Investor account created — continue with KYC', 'success')
@@ -422,7 +444,7 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
   const resetAll = () => {
     setActiveStage('register')
     setUserId(''); setClientId(''); setKycSkipped(false)
-    setReg({ name: '', email: '', phone: '', password: '', referral: '' })
+    setReg({ name: '', email: '', phone: '', password: '', referral: '', country_code: '+91' })
     setBasic({ investor_name: '', phone: '', email: '', gender: '', investor_type: 'individual', resident_type: 'indian' })
     setIdentity({ pan_number: '', aadhar_number: '', passport_number: '', name_on_document: '', father_name: '', dob: '', address: '', courier_address: '', country: 'India', state: '', city: '', pincode: '' })
     setAadharDocUrl(''); setPanDocUrl(''); setPassportDocUrl('')
@@ -612,19 +634,31 @@ export default function CreateAccountTab({ showToast }: CreateAccountTabProps) {
             </div>
             <div>
               <label className={labelCls} htmlFor="ca-phone">Phone Number *</label>
-              <input
-                id="ca-phone"
-                name="investor-phone"
-                type="tel"
-                inputMode="numeric"
-                autoComplete="off"
-                autoCorrect="off"
-                spellCheck={false}
-                className={inputCls + errorRing('phone')}
-                value={reg.phone}
-                onChange={e => { setReg(r => ({ ...r, phone: e.target.value })); clearError('phone') }}
-                placeholder="10-digit mobile (e.g. 9876543210)"
-              />
+              <div className="flex gap-2">
+                <select
+                  aria-label="Country code"
+                  value={reg.country_code}
+                  onChange={e => { setReg(r => ({ ...r, country_code: e.target.value })); clearError('phone') }}
+                  className={inputCls + ' w-[104px] shrink-0'}
+                >
+                  {COUNTRY_CODES.map(cc => (
+                    <option key={cc.code} value={cc.code} className="bg-[#14100f]">{cc.code} {cc.iso}</option>
+                  ))}
+                </select>
+                <input
+                  id="ca-phone"
+                  name="investor-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className={inputCls + errorRing('phone') + ' flex-1'}
+                  value={reg.phone}
+                  onChange={e => { setReg(r => ({ ...r, phone: e.target.value })); clearError('phone') }}
+                  placeholder={reg.country_code === '+91' ? '10-digit mobile (e.g. 9876543210)' : 'Mobile number'}
+                />
+              </div>
               {renderError('phone')}
             </div>
             <div>

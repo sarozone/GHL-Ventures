@@ -2967,6 +2967,27 @@ export async function setClientReferrer(
   }
 }
 
+export async function removeClientReferrer(clientId: string): Promise<DeleteResult> {
+  if (!isSupabaseConfigured()) return { ok: false, error: 'Service unavailable' }
+  try {
+    const sb = supabase as any
+    const { error: upErr } = await sb
+      .from('clients')
+      .update({ referred_by: null })
+      .eq('id', clientId)
+    if (upErr) return { ok: false, error: upErr.message }
+    // The referrals row is history, so it is marked instead of deleted.
+    // Best-effort: if the status column rejects the value the referrer
+    // link on clients is already gone, which is what drives attribution.
+    try {
+      await sb.from('referrals').update({ status: 'rejected' }).eq('referee_client_id', clientId)
+    } catch { /* non-fatal */ }
+    return { ok: true }
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Update failed' }
+  }
+}
+
 // Item 9 — Enriched referrals: each referrer with their referee's
 // investment + commission. Reads referrals + joins applications via
 // referee_client_id so the UI can show real numbers.

@@ -137,6 +137,69 @@ export default function ClientModule({ subTab, navigate, showToast }: ClientModu
     } finally { setReferrerSaving(false) }
   }, [referrerTarget, referrerDraft, showToast])
 
+  const removeReferrer = useCallback(async () => {
+    if (!referrerTarget) return
+    if (typeof window !== 'undefined'
+      && !window.confirm('Remove the referrer from this investor? Commission attribution stops immediately.')) return
+    setReferrerSaving(true)
+    try {
+      const { removeClientReferrer } = await import('@/lib/supabase/adminDataService')
+      const res = await removeClientReferrer(referrerTarget.id)
+      if (res.ok) {
+        showToast('Referrer removed', 'success')
+        setReferrerTarget(null)
+        setReferrerDraft('')
+      } else {
+        showToast(res.error || 'Failed to remove referrer', 'error')
+      }
+    } finally { setReferrerSaving(false) }
+  }, [referrerTarget, showToast])
+
+  // Weekly report 17-12-2026: per-investor exception rate. Overrides the
+  // Referral Settings slab table for this one client; clearing it puts
+  // them back on the slabs.
+  const [exceptionTarget, setExceptionTarget] = useState<{ id: string; name: string; current: string } | null>(null)
+  const [exceptionDraft, setExceptionDraft] = useState('')
+  const [exceptionSaving, setExceptionSaving] = useState(false)
+
+  const openException = useCallback(async (row: any) => {
+    let current = ''
+    try {
+      const sb: any = supabase
+      const { data } = await sb
+        .from('clients')
+        .select('commission_override_pct')
+        .eq('id', row.id)
+        .maybeSingle()
+      const v = data?.commission_override_pct
+      current = v === null || v === undefined ? '' : String(v)
+    } catch { /* non-fatal */ }
+    setExceptionTarget({ id: row.id, name: row.name || row.full_name || 'Investor', current })
+    setExceptionDraft(current)
+  }, [])
+
+  const writeException = useCallback(async (value: number | null) => {
+    if (!exceptionTarget) return
+    setExceptionSaving(true)
+    try {
+      const sb: any = supabase
+      const { error } = await sb
+        .from('clients')
+        .update({ commission_override_pct: value })
+        .eq('id', exceptionTarget.id)
+      if (error) {
+        showToast(error.message || 'Could not save the exception rate', 'error')
+        return
+      }
+      showToast(
+        value === null ? 'Exception cleared \u2014 the slab applies again' : 'Exception rate set to ' + value + '%',
+        'success',
+      )
+      setExceptionTarget(null)
+      setExceptionDraft('')
+    } finally { setExceptionSaving(false) }
+  }, [exceptionTarget, showToast])
+
   const loadData = useCallback(async () => {
     setLoading(true)
     const [c, trashed, k, byClient, rms] = await Promise.all([
@@ -444,6 +507,7 @@ export default function ClientModule({ subTab, navigate, showToast }: ClientModu
             onDeleteClient={handleDeleteClient}
             onResetPassword={openResetForClient}
             onSetReferrer={openSetReferrer}
+            onSetException={openException}
             onEditGhlId={openEditGhlId}
             resolvingReset={resolvingResetTarget}
             showToast={showToast}
@@ -461,6 +525,7 @@ export default function ClientModule({ subTab, navigate, showToast }: ClientModu
             onDeleteClient={handleDeleteClient}
             onResetPassword={openResetForClient}
             onSetReferrer={openSetReferrer}
+            onSetException={openException}
             onEditGhlId={openEditGhlId}
             resolvingReset={resolvingResetTarget}
             showToast={showToast}
@@ -473,6 +538,7 @@ export default function ClientModule({ subTab, navigate, showToast }: ClientModu
             onDeleteClient={handleDeleteClient}
             onResetPassword={openResetForClient}
             onSetReferrer={openSetReferrer}
+            onSetException={openException}
             onEditGhlId={openEditGhlId}
             resolvingReset={resolvingResetTarget}
             showToast={showToast}
@@ -859,6 +925,11 @@ export default function ClientModule({ subTab, navigate, showToast }: ClientModu
         footer={
           <>
             <ModalButton onClick={() => { if (!referrerSaving) { setReferrerTarget(null); setReferrerDraft('') } }}>Cancel</ModalButton>
+            {referrerTarget?.current ? (
+              <ModalButton onClick={removeReferrer} disabled={referrerSaving}>
+                {referrerSaving ? 'Working…' : 'Remove Referrer'}
+              </ModalButton>
+            ) : null}
             <ModalButton
               variant="primary"
               onClick={saveReferrer}
@@ -893,6 +964,67 @@ export default function ClientModule({ subTab, navigate, showToast }: ClientModu
           )}
         </div>
       </AdminModal>
+
+      {/* Weekly report 17-12-2026: exception rate modal */}
+      <AdminModal
+        isOpen={!!exceptionTarget}
+        onClose={() => { if (!exceptionSaving) { setExceptionTarget(null); setExceptionDraft('') } }}
+        title="Exception Rate"
+        subtitle={exceptionTarget ? `Investor: ${exceptionTarget.name}` : ''}
+        maxWidth="max-w-md"
+        footer={
+          <>
+            <ModalButton onClick={() => { if (!exceptionSaving) { setExceptionTarget(null); setExceptionDraft('') } }}>Cancel</ModalButton>
+            {exceptionTarget?.current ? (
+              <ModalButton onClick={() => writeException(null)} disabled={exceptionSaving}>
+                {exceptionSaving ? 'Working\u2026' : 'Clear Exception'}
+              </ModalButton>
+            ) : null}
+            <ModalButton
+              variant="primary"
+              onClick={() => {
+                const n = Number(exceptionDraft)
+                if (!exceptionDraft.trim() || !Number.isFinite(n) || n < 0 || n > 100) {
+                  showToast('Enter a percentage between 0 and 100', 'warning')
+                  return
+                }
+                writeException(n)
+              }}
+              disabled={exceptionSaving || exceptionDraft.trim() === (exceptionTarget?.current || '')}
+            >
+              {exceptionSaving ? 'Saving\u2026' : 'Save Rate'}
+            </ModalButton>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-gray-400">
+            This percentage replaces the Referral Settings slab for this investor only — everyone
+            else keeps following the slab table. Clear it to put them back on the slabs.
+          </p>
+          <div className="flex items-baseline gap-2">
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              max="100"
+              value={exceptionDraft}
+              onChange={e => setExceptionDraft(e.target.value)}
+              placeholder="e.g. 3.5"
+              className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white font-mono placeholder-gray-600 focus:outline-none focus:border-brand-red/40"
+              autoFocus
+            />
+            <span className="text-sm text-gray-500">%</span>
+          </div>
+          {exceptionTarget?.current ? (
+            <p className="text-[10px] text-gray-500">
+              Current exception: <span className="font-mono text-gray-400">{exceptionTarget.current}%</span>
+            </p>
+          ) : (
+            <p className="text-[10px] text-gray-500 italic">No exception set — the slab table applies.</p>
+          )}
+        </div>
+      </AdminModal>
     </div>
   )
 }
@@ -904,6 +1036,7 @@ function ClientListTab({
   onDeleteClient,
   onResetPassword,
   onSetReferrer,
+  onSetException,
   onEditGhlId,
   resolvingReset,
   showToast,
@@ -913,6 +1046,7 @@ function ClientListTab({
   onDeleteClient: (c: Client) => void
   onResetPassword: (c: Client) => void
   onSetReferrer: (c: any) => void
+  onSetException: (c: any) => void
   onEditGhlId: (c: any) => void
   resolvingReset: boolean
   showToast: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void
@@ -1057,6 +1191,16 @@ function ClientListTab({
               title={isApproved ? 'Move approved client to Trash (recoverable)' : 'Move client to Trash (recoverable)'}
             >
               <Trash2 className="w-4 h-4" />
+            </button>
+            {/* Weekly report 17-12-2026: exception rate. Sits after delete per
+                the spec and overrides the Referral Settings slab for this
+                investor alone. */}
+            <button
+              onClick={(e) => { e.stopPropagation(); onSetException(row) }}
+              className="p-1.5 rounded-lg hover:bg-amber-500/10 text-gray-500 hover:text-amber-300 transition-colors"
+              title="Exception commission rate for this investor"
+            >
+              <span className="block w-4 h-4 text-[13px] font-bold leading-4 text-center">%</span>
             </button>
           </div>
         )

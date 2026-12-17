@@ -22,14 +22,13 @@ import AdminBadge from '../shared/AdminBadge'
 import AdminEmptyState from '../shared/AdminEmptyState'
 import AdminModal, { ModalButton } from '../shared/AdminModal'
 import { supabase } from '@/lib/supabase/client'
+import { fetchCommissionRates, saveCommissionRates, DEFAULT_COMMISSION_RATES, type CommissionRates } from '@/lib/supabase/commissionRates'
+import { fetchSlabs, effectiveRate, type CommissionSlab } from '@/lib/supabase/commissionSlabs'
 
 type ShowToast = (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void
 
-const CP_SLAB_BREAK = 50000000
-const CP_RATE_LOW = 3
-const CP_RATE_HIGH = 4
-const MCP_RATE = 0.5
-const TDS_RATE = 2
+let RATES: CommissionRates = { ...DEFAULT_COMMISSION_RATES }
+let SLABS: CommissionSlab[] = []
 const EM = '\u2014'
 
 const QUALIFYING = new Set(['approved', 'credited', 'completed'])
@@ -62,7 +61,6 @@ const creditDateOf = (a: any) =>
 
 const amountOf = (a: any) => Number(a?.final_investment_amount) || Number(a?.investment_amount) || 0
 
-const cpRateFor = (total: number) => (total >= CP_SLAB_BREAK ? CP_RATE_HIGH : CP_RATE_LOW)
 
 const codeOf = (c: any) => String(c?.ghl_id || c?.referral_code || '').trim().toUpperCase()
 const parentOf = (c: any) => String(c?.referred_by || '').trim().toUpperCase()
@@ -86,9 +84,16 @@ interface PartnerRow {
   phone: string
   ghlId: string
   accountNumber: string
+  accountHolder: string
   ifsc: string
   bankName: string
   branch: string
+  pan: string
+  dob: string
+  panAadhaarLinked: string
+  paidStatus: string
+  bankTransferDate: string
+  paidStatusUpdatedOn: string
   investorCount: number
   cpCount: number
   totalSales: number
@@ -119,19 +124,27 @@ export default function PartnerCommissionTab({
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<PartnerRow | null>(null)
   const [investorsOf, setInvestorsOf] = useState<PartnerRow | null>(null)
+  const [rateForm, setRateForm] = useState<CommissionRates>({ ...DEFAULT_COMMISSION_RATES })
+  const [rateSaving, setRateSaving] = useState(false)
+  const [rateMsg, setRateMsg] = useState('')
 
   const load = useCallback(async () => {
+    RATES = await fetchCommissionRates()
+    SLABS = await fetchSlabs()
+    setRateForm({ ...RATES })
     setLoading(true)
     try {
       const sb: any = supabase
-      const [clientsRes, appsRes, baRes, kbRes] = await Promise.all([
+      const [clientsRes, appsRes, baRes, kbRes, kiRes, payRes] = await Promise.all([
         sb.from('clients')
-          .select('id, full_name, email, phone, ghl_id, referral_code, referred_by')
+          .select('id, full_name, email, phone, ghl_id, referral_code, referred_by, pan, dob, commission_override_pct')
           .is('deleted_at', null),
         sb.from('investment_applications')
           .select('client_id, investment_amount, final_investment_amount, status, final_investment_date, credit_given_at, investment_date, created_at'),
-        sb.from('bank_accounts').select('client_id, account_number, ifsc_code, bank_name, branch_name'),
-        sb.from('kyc_bank_details').select('client_id, account_number, ifsc_code, bank_name, branch_name'),
+        sb.from('bank_accounts').select('client_id, account_number, account_holder_name, ifsc_code, bank_name, branch_name'),
+        sb.from('kyc_bank_details').select('client_id, account_number, account_holder_name, ifsc_code, bank_name, branch_name'),
+        sb.from('kyc_identity_details').select('client_id, pan_number, dob, pan_aadhaar_linked'),
+        sb.from('referral_income_payouts').select('client_id, period, paid_status, bank_transfer_date, paid_status_updated_on'),
       ])
 
       const clients: any[] = clientsRes?.data || []
@@ -141,6 +154,19 @@ export default function PartnerCommissionTab({
       const bankBy = new Map<string, any>()
       for (const b of (kbRes?.data || [])) if (b?.client_id) bankBy.set(b.client_id, b)
       for (const b of (baRes?.data || [])) if (b?.client_id) bankBy.set(b.client_id, b)
+
+      // PAN / DOB / PAN-Aadhaar come from the KYC capture, with the older
+      // columns on clients as the fallback.
+      const identBy = new Map<string, any>()
+      for (const k of (kiRes?.data || [])) if (k?.client_id) identBy.set(k.client_id, k)
+
+      // Paid status for the period on screen.
+      const payBy = new Map<string, any>()
+      for (const p of (payRes?.data || [])) {
+        if (!p?.client_id) continue
+        if (monthKey !== 'all' && String(p.period || '') !== monthKey) continue
+        payBy.set(p.client_id, p)
+      }
 
       const qual = apps.filter(a => QUALIFYING.has(String(a.status || '').toLowerCase()))
 
@@ -200,6 +226,9 @@ export default function PartnerCommissionTab({
       const out: PartnerRow[] = partners.map(p => {
         const code = codeOf(p)
         const bank = bankBy.get(p.id) || {}
+        const ident = identBy.get(p.id) || {}
+        const pay = payBy.get(p.id) || {}
+        const linkedRaw = ident.pan_aadhaar_linked
         const base = {
           id: p.id,
           code,
@@ -208,9 +237,18 @@ export default function PartnerCommissionTab({
           phone: p.phone || EM,
           ghlId: p.ghl_id || EM,
           accountNumber: bank.account_number || '',
+          accountHolder: bank.account_holder_name || p.full_name || '',
           ifsc: bank.ifsc_code || '',
           bankName: bank.bank_name || '',
           branch: bank.branch_name || '',
+          pan: ident.pan_number || p.pan || '',
+          dob: ident.dob || p.dob || '',
+          panAadhaarLinked: linkedRaw === true ? 'Linked'
+            : linkedRaw === false || linkedRaw === null || linkedRaw === undefined ? 'Pending'
+            : String(linkedRaw),
+          paidStatus: pay.paid_status === 'paid' ? 'Paid' : 'Unpaid',
+          bankTransferDate: pay.bank_transfer_date || '',
+          paidStatusUpdatedOn: pay.paid_status_updated_on || '',
         }
 
         if (tier === 'cp') {
@@ -227,9 +265,9 @@ export default function PartnerCommissionTab({
             children.push({ name: c.full_name || EM, code: c.ghl_id || EM, amount: amt })
             investors.push(...linesFor(c, 'Direct'))
           }
-          const rate = cpRateFor(lifetimeSales)
+          const rate = effectiveRate(SLABS, 'channel_partner', totalSales, p.commission_override_pct)
           const commission = totalSales * rate / 100
-          const tds = commission * TDS_RATE / 100
+          const tds = commission * RATES.tds / 100
           return {
             ...base,
             investorCount: children.length,
@@ -284,15 +322,16 @@ export default function PartnerCommissionTab({
           children.push({ name: cpName, code: cpCode, amount })
         }
 
-        const commission = totalSales * MCP_RATE / 100
-        const tds = commission * TDS_RATE / 100
+        const rate = effectiveRate(SLABS, 'master_channel_partner', totalSales, p.commission_override_pct)
+        const commission = totalSales * rate / 100
+        const tds = commission * RATES.tds / 100
         return {
           ...base,
           investorCount,
           cpCount: cps.length,
           totalSales,
           lifetimeSales,
-          rate: MCP_RATE,
+          rate,
           commission,
           tds,
           net: commission - tds,
@@ -324,26 +363,33 @@ export default function PartnerCommissionTab({
 
   const handleExport = () => {
     if (rows.length === 0) { showToast('Nothing to export', 'warning'); return }
+    const isMcp = tier === 'mcp'
     const head = [
-      'Name', 'GHL ID', 'Phone', 'Email',
-      'Account Number', 'IFSC', 'Bank Name', 'Branch',
-      'Period', 'Total Investment', 'Rate %', 'Commission',
-      'TDS ' + TDS_RATE + '%', 'Net Amount',
+      'S.No',
+      ...(isMcp ? ['Referral Type', 'MCP ID', 'MCP Name'] : ['Referral ID', 'Referral Name']),
+      'PAN Number', 'DOB', 'PAN & Aadhar Linked',
+      'A/C Holder Name', 'Branch Name', 'Account No', 'IFSC',
+      'Total Investors', 'Total Investment', 'Gross %',
+      'Gross Ref Income', 'TDS (' + RATES.tds + '%)', 'Success Fee',
+      'Bank Transfer Date', 'Paid Status', 'Paid Status Updated On',
     ]
-    const body = rows.map(r => [
-      r.name, r.code, r.phone, r.email,
-      r.accountNumber, r.ifsc, r.bankName, r.branch,
-      periodLabel,
-      Math.round(r.totalSales), r.rate, Math.round(r.commission),
-      Math.round(r.tds), Math.round(r.net),
+    const body = rows.map((r, i) => [
+      i + 1,
+      ...(isMcp ? ['Direct', r.code, r.name] : [r.code, r.name]),
+      r.pan || '-', r.dob || '-', r.panAadhaarLinked,
+      r.accountHolder || r.name, r.branch || '-',
+      r.accountNumber ? "'" + r.accountNumber : '', r.ifsc || '',
+      r.investorCount, Math.round(r.totalSales), r.rate + '%',
+      Math.round(r.commission), Math.round(r.tds), Math.round(r.net),
+      r.bankTransferDate || '', r.paidStatus, r.paidStatusUpdatedOn || '',
     ])
     const csv = '\uFEFF' + [head, ...body].map(line => line.map(csvCell).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = (tier === 'cp' ? 'channel-partner' : 'master-channel-partner') +
-      '-commission-' + (monthKey === 'all' ? 'all' : monthKey) + '.csv'
+    const stamp = (monthKey === 'all' ? 'all' : monthKey)
+    a.download = (isMcp ? 'Referral_Income_MCP_Report_' : 'Referral_Income_Report_CP_') + stamp + '.csv'
     a.click()
     URL.revokeObjectURL(url)
     showToast('Exported ' + rows.length + ' rows', 'success')
@@ -393,7 +439,7 @@ export default function PartnerCommissionTab({
       render: (row) => (
         <AdminBadge
           label={row.rate + '%'}
-          variant={row.rate >= CP_RATE_HIGH ? 'success' : 'info'}
+          variant={'info'}
           size="sm"
         />
       ),
@@ -403,7 +449,7 @@ export default function PartnerCommissionTab({
       render: (row) => <span className="text-sm text-gray-200 font-semibold">{fmtINR(row.commission)}</span>,
     },
     {
-      key: 'net', label: 'Net (after ' + TDS_RATE + '% TDS)', sortable: true,
+      key: 'net', label: 'Success Fee (after ' + RATES.tds + '% TDS)', sortable: true,
       render: (row) => (
         <div>
           <p className="text-sm text-emerald-400 font-semibold">{fmtINR(row.net)}</p>
@@ -493,28 +539,66 @@ export default function PartnerCommissionTab({
       </div>
 
       <AdminGlass padding="p-4">
-        <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Commission slab</p>
-        {tier === 'cp' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            <div className="flex items-center justify-between bg-white/[0.03] border border-white/[0.06] rounded-lg px-3 py-2">
-              <span className="text-gray-400">Up to {fmtINR(CP_SLAB_BREAK)}</span>
-              <span className="text-white font-semibold">{CP_RATE_LOW}%</span>
-            </div>
-            <div className="flex items-center justify-between bg-white/[0.03] border border-white/[0.06] rounded-lg px-3 py-2">
-              <span className="text-gray-400">{fmtINR(CP_SLAB_BREAK)} and above</span>
-              <span className="text-white font-semibold">{CP_RATE_HIGH}%</span>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between bg-white/[0.03] border border-white/[0.06] rounded-lg px-3 py-2 text-xs">
-            <span className="text-gray-400">Anything they or the channel partners beneath them bring in</span>
-            <span className="text-white font-semibold">{MCP_RATE}%</span>
-          </div>
-        )}
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Commission rates</p>
+          <button
+            type="button"
+            disabled={rateSaving}
+            onClick={async () => {
+              setRateSaving(true)
+              setRateMsg('')
+              try {
+                const res: any = await saveCommissionRates(rateForm)
+                if (res === false) {
+                  setRateMsg('Save failed')
+                } else {
+                  RATES = { ...rateForm }
+                  setRateMsg('Saved')
+                  await load()
+                }
+              } catch {
+                setRateMsg('Save failed')
+              } finally {
+                setRateSaving(false)
+              }
+            }}
+            className="text-[11px] font-semibold px-3 py-1.5 rounded-lg border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+          >
+            {rateSaving ? 'Saving...' : 'Save rates'}
+          </button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {([
+            ['direct', 'Direct CPL'],
+            ['parentCpl', 'Parent CPL'],
+            ['mcp', 'MCP override'],
+            ['tds', 'TDS'],
+          ] as [keyof CommissionRates, string][]).map(([k, label]) => (
+            <label key={k} className="block bg-white/[0.03] border border-white/[0.06] rounded-lg px-3 py-2">
+              <span className="block text-[10px] text-gray-500 uppercase tracking-wider">{label}</span>
+              <span className="flex items-baseline gap-1">
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="100"
+                  value={rateForm[k]}
+                  onChange={(e) => setRateForm((p) => ({ ...p, [k]: Number(e.target.value) } as CommissionRates))}
+                  className="w-full bg-transparent text-white text-sm font-semibold outline-none"
+                />
+                <span className="text-xs text-gray-500">%</span>
+              </span>
+            </label>
+          ))}
+        </div>
         <p className="text-[10px] text-gray-500 mt-2">
-          Only applications that are approved, credited or completed count. The month filter uses the
-          investment credit date; the slab rate still reads lifetime sales. TDS is deducted at {TDS_RATE}%.
+          {rateForm.direct}% goes to the CPL who brought the investor in, {rateForm.parentCpl}% to the CPL above
+          them and {rateForm.mcp}% to the MCP above that. Only applications that are approved, credited or
+          completed count, and the month filter uses the investment credit date. TDS is deducted at {rateForm.tds}%.
         </p>
+        {rateMsg ? (
+          <p className={'text-[10px] mt-1 ' + (rateMsg === 'Saved' ? 'text-emerald-400' : 'text-amber-400')}>{rateMsg}</p>
+        ) : null}
       </AdminGlass>
 
       {loading ? (
@@ -610,7 +694,7 @@ export default function PartnerCommissionTab({
                 <p className="text-sm text-white font-semibold mt-1">{selected.rate}%</p>
               </div>
               <div>
-                <p className="text-[10px] text-gray-500 uppercase tracking-wider">TDS {TDS_RATE}%</p>
+                <p className="text-[10px] text-gray-500 uppercase tracking-wider">TDS {RATES.tds}%</p>
                 <p className="text-sm text-white font-semibold mt-1">{fmtINR(selected.tds)}</p>
               </div>
               <div>

@@ -255,6 +255,7 @@ const ALL_ADMIN_SIDEBAR_ITEMS: SidebarItem[] = [
       { id: 'user-passwords', label: 'Users password' },
       { id: 'settings/permissions', label: 'Permission' },
       { id: 'settings/roles', label: 'Role' },
+      { id: 'settings/referral-settings', label: 'Referral Settings' },
     ],
   },
 ]
@@ -441,5 +442,6 @@ export const ALL_ADMIN_TAB_PARAMS = [
   { tab: ['settings', 'password-vault'] },
   // 2026-05-12: Super-Admin menu spec routes
   { tab: ['settings', 'roles'] },
+  { tab: ['settings', 'referral-settings'] },
   { tab: ['user-passwords'] },
 ]
