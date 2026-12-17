@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
   Users,
   Award,
@@ -270,6 +270,11 @@ export default function ReferralDashboard({
 
   // Data state
   const [loading, setLoading] = useState(true)
+  // Returning from another tab refreshes the Supabase session, which
+  // changes authToken and re-runs the load effect. These keep that
+  // refresh quiet instead of flashing the whole page back to a spinner.
+  const hasLoadedRef = useRef(false)
+  const inFlightRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [copiedLink, setCopiedLink] = useState(false)
 
@@ -339,7 +344,9 @@ export default function ReferralDashboard({
 
   // Load dashboard data
   const loadData = useCallback(async () => {
-    setLoading(true)
+    if (inFlightRef.current) return
+    inFlightRef.current = true
+    if (!hasLoadedRef.current) setLoading(true)
     setError(null)
     try {
       const partnerIdParam = authenticatedPartnerId || effectiveId
@@ -358,6 +365,8 @@ export default function ReferralDashboard({
     } catch (err: any) {
       setError(err?.message || 'Failed to load referral data')
     } finally {
+      hasLoadedRef.current = true
+      inFlightRef.current = false
       setLoading(false)
     }
   }, [authToken, authenticatedPartnerId, effectiveId, selectedYear, selectedMonth])
@@ -1654,239 +1663,6 @@ export default function ReferralDashboard({
             </p>
           </div>
 
-          <button
-            onClick={() => setGoalModalOpen(true)}
-            className="px-5 py-2.5 rounded-full text-xs font-bold text-brand-red bg-white hover:bg-gray-100 flex items-center gap-2 transition-all shadow-lg shrink-0 hover:scale-105"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Set Your Goal</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Goal against the month that was actually delivered. */}
-      <div
-        className={`rounded-2xl p-5 border transition-all ${t(
-          'bg-[#150606] border-white/10 shadow-lg',
-          'bg-white border-gray-200 shadow-sm'
-        )}`}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div>
-            <h3 className={`text-base font-bold ${t('text-white', 'text-gray-900')}`}>Goal vs Achieved</h3>
-            <p className={`text-xs mt-0.5 ${t('text-gray-400', 'text-gray-600')}`}>
-              What the goal asks for, against what the month actually brought in
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <select
-              value={goalMonth}
-              onChange={(e) => setGoalMonth(Number(e.target.value))}
-              className={`text-xs font-semibold py-1.5 px-3 rounded-xl border outline-none cursor-pointer ${t(
-                'bg-white/[0.05] border-white/10 text-gray-200',
-                'bg-gray-100 border-gray-300 text-gray-800'
-              )}`}
-            >
-              {GOAL_MONTHS.map((m, i) => (
-                <option key={m} value={i} className="bg-[#1a0a0a] text-white">{m}</option>
-              ))}
-            </select>
-            <select
-              value={goalYear}
-              onChange={(e) => setGoalYear(Number(e.target.value))}
-              className={`text-xs font-semibold py-1.5 px-3 rounded-xl border outline-none cursor-pointer ${t(
-                'bg-white/[0.05] border-white/10 text-gray-200',
-                'bg-gray-100 border-gray-300 text-gray-800'
-              )}`}
-            >
-              {[2024, 2025, 2026, 2027].map((yr) => (
-                <option key={yr} value={yr} className="bg-[#1a0a0a] text-white">{yr}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className={`border-b text-[10px] font-bold uppercase tracking-wider ${t(
-                'border-white/10 text-gray-400',
-                'border-gray-200 text-gray-600'
-              )}`}>
-                <th className="py-2.5 pr-4">GOAL</th>
-                <th className="py-2.5 pr-4">TARGET</th>
-                <th className="py-2.5 pr-4">ACHIEVED</th>
-                <th className="py-2.5 w-1/3">PROGRESS</th>
-              </tr>
-            </thead>
-            <tbody className={`divide-y ${t('divide-white/[0.05]', 'divide-gray-100')}`}>
-              <tr>
-                <td className={`py-3 pr-4 font-semibold ${t('text-gray-200', 'text-gray-800')}`}>Investment</td>
-                <td className={`py-3 pr-4 ${t('text-gray-300', 'text-gray-700')}`}>
-                  {goalProgress.investTarget > 0
-                    ? '\u20B9' + formatIndianNumber(goalProgress.investTarget)
-                    : 'Not set'}
-                </td>
-                <td className={`py-3 pr-4 font-semibold ${t('text-white', 'text-gray-900')}`}>
-                  {'\u20B9'}{formatIndianNumber(goalProgress.investment)}
-                </td>
-                <td className="py-3">
-                  <div className="flex items-center gap-2">
-                    <div className={`h-2 flex-1 rounded-full overflow-hidden ${t('bg-white/10', 'bg-gray-200')}`}>
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-500 to-red-600 transition-all"
-                        style={{ width: goalProgress.investPct + '%' }}
-                      />
-                    </div>
-                    <span className={`text-[11px] font-bold w-10 text-right ${t('text-gray-300', 'text-gray-700')}`}>
-                      {goalProgress.investPct}%
-                    </span>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td className={`py-3 pr-4 font-semibold ${t('text-gray-200', 'text-gray-800')}`}>Members</td>
-                <td className={`py-3 pr-4 ${t('text-gray-300', 'text-gray-700')}`}>
-                  {goalProgress.memberTarget > 0 ? goalProgress.memberTarget : 'Not set'}
-                </td>
-                <td className={`py-3 pr-4 font-semibold ${t('text-white', 'text-gray-900')}`}>
-                  {goalProgress.members}
-                </td>
-                <td className="py-3">
-                  <div className="flex items-center gap-2">
-                    <div className={`h-2 flex-1 rounded-full overflow-hidden ${t('bg-white/10', 'bg-gray-200')}`}>
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all"
-                        style={{ width: goalProgress.memberPct + '%' }}
-                      />
-                    </div>
-                    <span className={`text-[11px] font-bold w-10 text-right ${t('text-gray-300', 'text-gray-700')}`}>
-                      {goalProgress.memberPct}%
-                    </span>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* ─────────────────────────────────────────────────────────────
-          7. SECTION INDICATOR: DIRECT INVESTMENTS
-          ───────────────────────────────────────────────────────────── */}
-      <SectionSeparator label="DIRECT INVESTMENTS" icon={TrendingUp} isDark={isDark} />
-
-      {/* ─────────────────────────────────────────────────────────────
-          8. REFERRAL INVESTMENTS CHART (Image 3)
-          ───────────────────────────────────────────────────────────── */}
-      <div
-        className={`rounded-2xl p-6 border transition-all ${t(
-          'bg-[#150606] border-white/10 shadow-lg',
-          'bg-white border-gray-200 shadow-sm'
-        )}`}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-          <div>
-            <h3 className={`text-base font-bold ${t('text-white', 'text-gray-900')}`}>
-              Referral Investments
-            </h3>
-            <p className={`text-xs mt-0.5 ${t('text-gray-400', 'text-gray-600')}`}>
-              Monthly — {selectedYear}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Year Selector */}
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              className={`text-xs font-semibold py-1.5 px-3 rounded-xl border outline-none cursor-pointer ${t(
-                'bg-white/[0.05] border-white/10 text-gray-200',
-                'bg-gray-100 border-gray-300 text-gray-800'
-              )}`}
-            >
-              {[2024, 2025, 2026].map((yr) => (
-                <option key={yr} value={yr} className="bg-[#1a0a0a] text-white">
-                  {yr}
-                </option>
-              ))}
-            </select>
-
-            {/* Line / Bar Toggle */}
-            <div className={`p-1 rounded-xl border flex items-center ${t('bg-white/[0.04] border-white/10', 'bg-gray-100 border-gray-300')}`}>
-              <button
-                onClick={() => setChartView('line')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${chartView === 'line'
-                  ? 'bg-brand-red text-white shadow-sm'
-                  : t('text-gray-400 hover:text-white', 'text-gray-600 hover:text-gray-900')
-                  }`}
-              >
-                Line
-              </button>
-              <button
-                onClick={() => setChartView('bar')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${chartView === 'bar'
-                  ? 'bg-brand-red text-white shadow-sm'
-                  : t('text-gray-400 hover:text-white', 'text-gray-600 hover:text-gray-900')
-                  }`}
-              >
-                Bar
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Chart View */}
-        <div className="h-[280px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            {chartView === 'line' ? (
-              <AreaChart data={data?.chartData || []} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="invRedCurveGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#D0021B" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#D0021B" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke={isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'}
-                />
-                <XAxis dataKey="month" stroke={isDark ? '#6B7280' : '#9CA3AF'} fontSize={11} tickLine={false} />
-                <YAxis
-                  stroke={isDark ? '#6B7280' : '#9CA3AF'}
-                  fontSize={10}
-                  tickLine={false}
-                  tickFormatter={(val) => `₹${formatINR(val)}`}
-                />
-                <Tooltip content={<CustomTooltip />} />
-                <Area
-                  type="monotone"
-                  dataKey="referralInvestment"
-                  name="Investment"
-                  stroke="#D0021B"
-                  strokeWidth={2.5}
-                  fillOpacity={1}
-                  fill="url(#invRedCurveGrad)"
-                />
-              </AreaChart>
-            ) : (
-              <BarChart data={data?.chartData || []} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke={isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'}
-                />
-                <XAxis dataKey="month" stroke={isDark ? '#6B7280' : '#9CA3AF'} fontSize={11} tickLine={false} />
-                <YAxis
-                  stroke={isDark ? '#6B7280' : '#9CA3AF'}
-                  fontSize={10}
-                  tickLine={false}
-                  tickFormatter={(val) => `₹${formatINR(val)}`}
-                />
-                <Tooltip content={<CustomTooltip />} />
-                <Bar dataKey="referralInvestment" name="Investment" fill="#D0021B" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            )}
-          </ResponsiveContainer>
         </div>
       </div>
 
@@ -1900,7 +1676,7 @@ export default function ReferralDashboard({
         )}`}
       >
         <span className={`text-[10px] font-bold uppercase tracking-wider block mb-3 ${t('text-gray-400', 'text-gray-500')}`}>
-          FILTER EARNINGS & REFERRAL LIST BY MONTH / YEAR
+          FILTER REFERRAL LIST BY MONTH / YEAR
         </span>
         <form
           onSubmit={(e) => {
@@ -1957,136 +1733,10 @@ export default function ReferralDashboard({
               Submit
             </button>
             <span className={`text-[11px] ${t('text-gray-500', 'text-gray-500')}`}>
-              Applies to Earning Chart and Referral List below
+              Applies to the Referral List below
             </span>
           </div>
         </form>
-      </div>
-
-      {/* ─────────────────────────────────────────────────────────────
-          10. SECTION INDICATOR: EARNING CHART
-          ───────────────────────────────────────────────────────────── */}
-      <SectionSeparator label="EARNING CHART" icon={Award} isDark={isDark} />
-
-      {/* ─────────────────────────────────────────────────────────────
-          11. EARNING CHART SECTION (Image 1)
-          ───────────────────────────────────────────────────────────── */}
-      <div
-        className={`rounded-2xl p-6 sm:p-7 border${t(
-          'bg-[#150606] border-white/10 shadow-lg',
-          'bg-white border-gray-200 shadow-sm'
-        )}`}
-      >
-        <div className="flex items-center gap-3 mb-1">
-          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-500/20 text-brand-red border border-red-500/30 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-            LIVE
-          </span>
-          <h3 className={`text-base sm:text-lg font-bold ${t('text-white', 'text-gray-900')}`}>
-            Earning Chart {selectedMonth !== 'all' ? selectedMonth : 'Oct'} {selectedYear}
-          </h3>
-        </div>
-        <p className={`text-xs mb-6 ${t('text-gray-400', 'text-gray-600')}`}>
-          Volume of investment by lakhs (income percentage) — earning
-        </p>
-
-        {/* Group 1: Sale of Associate Channel Partner */}
-        <div className={`space-y-3 ${partnerRole === 'MCP' ? 'mb-8' : ''}`}>
-          <h4 className={`text-sm font-bold ${t('text-white', 'text-gray-900')}`}>
-            Sale of Associate Channel Partner
-          </h4>
-
-          {/* Income Pill */}
-          <div className="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-bold bg-red-500/15 text-brand-red border border-red-500/30 shadow-sm">
-            Your Income ₹{formatINR(giVolume)} ( {giRate.toFixed(2)}% ) — ₹{formatINR(giEarned)}
-          </div>
-
-          {/* Progress bar track */}
-          <div className="grid grid-cols-2 gap-2 mb-2">
-            {[0, 1].map((stepIdx) => (
-              <div
-                key={stepIdx}
-                className={`h-2 rounded-full overflow-hidden ${giActiveIndex >= 0 && stepIdx <= giActiveIndex ? 'bg-red-500' : t('bg-white/[0.08]', 'bg-gray-200')
-                  }`}
-              />
-            ))}
-          </div>
-
-          {/* Slabs Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {[
-              { label: '₹1,00,00,000 to ₹4,99,99,999', rate: '3.00%', index: 0 },
-              { label: '₹5,00,00,000 and Above', rate: '4.00%', index: 1 },
-            ].map((slab) => {
-              const isActive = giActiveIndex >= 0 && slab.index === giActiveIndex
-              return (
-                <div
-                  key={slab.index}
-                  className={`p-3.5 rounded-xl border text-center transition-all ${isActive
-                    ? t(
-                      'bg-emerald-500/10 border-emerald-500/40 text-emerald-400 font-bold shadow-sm ring-1 ring-emerald-500/20',
-                      'bg-[#e8f5e9] border-[#a5d6a7] text-[#1b5e20] font-bold shadow-sm'
-                    )
-                    : t('bg-white/[0.02] border-white/10 text-gray-300', 'bg-gray-50 border-gray-200 text-gray-700')
-                    }`}
-                >
-                  <p className="text-xs font-bold mb-1">{slab.label}</p>
-                  <p className={`text-xs font-semibold ${isActive ? (isDark ? 'text-emerald-400 font-black' : 'text-[#1b5e20] font-black') : 'text-gray-400'}`}>
-                    {slab.rate}
-                  </p>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Group 2: Sale of Master Channel Partner (ONLY for MCP — HIDDEN for CPL and GI!) */}
-        {partnerRole === 'MCP' && (
-          <div className="space-y-3 pt-6 border-t border-white/10">
-            <h4 className={`text-sm font-bold ${t('text-white', 'text-gray-900')}`}>
-              Sale of Master Channel Partner
-            </h4>
-
-            {/* Income Pill */}
-            <div className="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-bold bg-red-500/15 text-brand-red border border-red-500/30 shadow-sm">
-              Your Income ₹{formatINR(cpVolume)} ( {cpRate.toFixed(2)}% ) — ₹{formatINR(cpEarned)}
-            </div>
-
-            {/* Progress bar track */}
-            <div className="grid grid-cols-1 gap-2 mb-2">
-              <div
-                className={`h-2 rounded-full overflow-hidden ${cpVolume > 0 ? 'bg-red-500' : t('bg-white/[0.08]', 'bg-gray-200')
-                  }`}
-              />
-            </div>
-
-            {/* Slabs Grid */}
-            <div className="grid grid-cols-1 gap-3">
-              {[
-                { label: 'Any Investment', rate: '0.50%', index: 0 },
-              ].map((slab) => {
-                const isActive = cpVolume > 0
-                return (
-                  <div
-                    key={slab.index}
-                    className={`p-3.5 rounded-xl border text-center transition-all ${isActive
-                      ? t(
-                        'bg-emerald-500/10 border-emerald-500/40 text-emerald-400 font-bold shadow-sm ring-1 ring-emerald-500/20',
-                        'bg-[#e8f5e9] border-[#a5d6a7] text-[#1b5e20] font-bold shadow-sm'
-                      )
-                      : t('bg-white/[0.02] border-white/10 text-gray-300', 'bg-gray-50 border-gray-200 text-gray-700')
-                      }`}
-                  >
-                    <p className="text-xs font-bold mb-1">{slab.label}</p>
-                    <p className={`text-xs font-semibold ${isActive ? (isDark ? 'text-emerald-400 font-black' : 'text-[#1b5e20] font-black') : 'text-gray-400'}`}>
-                      {slab.rate}
-                    </p>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* ─────────────────────────────────────────────────────────────

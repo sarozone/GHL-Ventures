@@ -593,8 +593,24 @@ export async function GET(request: NextRequest) {
       ],
     }
 
+    // Weekly report 17-12-2026: the referrals table can carry more than one
+    // row for the same investor (an older lead row plus the code-driven one),
+    // which listed that investor twice and double counted their investment.
+    // Keep the first row per investor and drop the rest.
+    const seenReferral = new Set<string>()
+    const uniqueReferrals = (rawReferrals as any[]).filter((row: any) => {
+      const key = String(
+        row.client_id || row.user_id || row.ghl_id || row.client_code
+        || row.referee_email || row.email || ''
+      ).trim().toLowerCase()
+      if (!key) return true
+      if (seenReferral.has(key)) return false
+      seenReferral.add(key)
+      return true
+    })
+
     // 8. Format referrals for frontend table
-    const formattedReferrals = rawReferrals.map((r, i) => {
+    const formattedReferrals = uniqueReferrals.map((r, i) => {
       // The id shown here is the investor's real GHL id or nothing. This used
       // to fall back to a hash of their email, which produced a plausible but
       // fictional id - it matched no client and no investment application, and
